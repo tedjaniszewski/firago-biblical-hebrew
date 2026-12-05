@@ -1,0 +1,19 @@
+FONTLOG for FiraGO Biblical Hebrew
+=================================
+
+FiraGO Biblical Hebrew is a derivative of FiraGO 1.001 (bBox Type GmbH, Carrois
+Corporate GbR and HERE Europe B.V.; https://github.com/bBoxType/FiraGO),
+released under the SIL Open Font License 1.1 (OFL.txt). It adds to FiraGO's
+Hebrew the layout needed to set the Masoretic Text. See README.md.
+
+ChangeLog
+---------
+2026-12-04  Biblical Hebrew 0.1 on FiraGO 1.001 (upstream commit 5bbcb9d).
+  - Script hebr: ccmp, mark and mkmk rebuilt (build.py); FiraGO's
+    Hebrew ccmp (composition into presentation forms) removed.
+  - Glyphs added, all derived from FiraGO's outlines: U+034F; U+05C8, U+05C9
+    (provisional); U+25E6; medial-meteg forms of the three hatafs;
+    stress-helper forms of U+0592, 0599, 05A0, 05A9, 05AE; orphan hiriq and
+    sheva; furtive patah; floating holam; masora circle between letters.
+  - Family renamed "FiraGO Biblical Hebrew"; tables hdmx, LTSH, VDMX, DSIG dropped.
+  - Fifteen Roman weights; the Italics are not built.

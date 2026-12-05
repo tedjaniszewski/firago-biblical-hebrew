@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+venv/
+upstream/
+words*.tsv
+.DS_Store
