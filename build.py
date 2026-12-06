@@ -36,7 +36,7 @@ from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 
 FAMILY_OLD = "FiraGO"
 FAMILY_NEW = "FiraGO Biblical Hebrew"
-VERSION_NOTE = "Biblical Hebrew 0.2"
+VERSION_NOTE = "Biblical Hebrew 0.3"
 
 G = 30          # gap between neighbouring marks
 TOL = 12        # shifts and widenings smaller than this are not made
@@ -204,6 +204,141 @@ def yerah_ben_yomo(font):
     add_glyph(font, name, pen.glyph(), font["hmtx"][name][0])
 
 
+# ---------------------------------------------------------------- critical signs
+
+def _area(p):
+    return sum(p[i][0] * p[(i + 1) % len(p)][1] - p[(i + 1) % len(p)][0] * p[i][1] for i in range(len(p))) / 2
+
+
+def _stroke(pts, w):
+    """A polyline of width w, mitred at its joints and cut square at its ends, as one polygon."""
+    h, n = w / 2, len(pts)
+    nrm = []
+    for i in range(n - 1):
+        dx, dy = pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]
+        L = math.hypot(dx, dy)
+        nrm.append((-dy / L, dx / L))
+    left, right = [], []
+    for i, (x, y) in enumerate(pts):
+        if i == 0:
+            mx, my = nrm[0]
+        elif i == n - 1:
+            mx, my = nrm[-1]
+        else:
+            (ax, ay), (bx, by) = nrm[i - 1], nrm[i]
+            k = 1 / (1 + ax * bx + ay * by)
+            mx, my = (ax + bx) * k, (ay + by) * k
+        left.append((x + mx * h, y + my * h))
+        right.append((x - mx * h, y - my * h))
+    return left + right[::-1]
+
+
+def _dot(cx, cy, r, n=16):
+    return [(cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+
+
+def _poly_glyph(font, name, outer, holes, adv):
+    """Polygons in upright coordinates; the Italics shear them as FiraGO shears its own."""
+    slant = math.tan(math.radians(-font["post"].italicAngle))
+    pen = TTGlyphPen(None)
+    for polys, sign in ((outer, -1), (holes, 1)):       # TrueType: outside clockwise
+        for p in polys:
+            if _area(p) * sign < 0:
+                p = p[::-1]
+            p = [(round(x + slant * y), round(y)) for x, y in p]
+            pen.moveTo(p[0])
+            for q in p[1:]:
+                pen.lineTo(q)
+            pen.closePath()
+    add_glyph(font, name, pen.glyph(), int(round(adv)))
+
+
+def apparatus(font, cmap_new):
+    """The critical signs of the Nestle-Aland and SBL Greek New Testaments, U+2E00-2E0D, and the
+    double square brackets U+27E6, 27E7 (also at U+301A, 301B). FiraGO has none of them. Drawn here
+    from FiraGO's own measures: the square bracket gives the strokes, the cap height the size."""
+    cm = font.getBestCmap()
+    if 0x2E00 in cm or "bracketleft" not in font.getGlyphOrder():
+        return
+    slant = math.tan(math.radians(-font["post"].italicAngle))
+    pts = [(x - slant * y, y) for c in contours(font, "bracketleft") for op, args in c for (x, y) in args]
+    xs, ys = sorted(p[0] for p in pts), sorted(p[1] for p in pts)
+    x0, x1, y0, y1 = xs[0], xs[-1], ys[0], ys[-1]
+    t = min(x for x in xs if x > x0 + 4) - x0                 # the bracket's stem
+    th = y1 - max(y for y in ys if y < y1 - 4)                # and its arm
+    adv = font["hmtx"]["bracketleft"][0]
+
+    # double brackets: the stem twice, a stem's width apart
+    gap = max(t * 0.75, 10)
+    d = t + gap
+    outer = [(x1 + d, y1), (x0, y1), (x0, y0), (x1 + d, y0), (x1 + d, y0 + th), (x0 + 2 * t + gap, y0 + th),
+             (x0 + 2 * t + gap, y1 - th), (x1 + d, y1 - th)]
+    hole = [(x0 + t, y0 + th), (x0 + t + gap, y0 + th), (x0 + t + gap, y1 - th), (x0 + t, y1 - th)]
+    A = adv + d
+    mir = lambda p: [(A - x, y) for x, y in p]
+    _poly_glyph(font, u(0x27E6), [outer], [hole], A)
+    _poly_glyph(font, u(0x27E7), [mir(outer)], [mir(hole)], A)
+    cmap_new.update({0x27E6: u(0x27E6), 0x27E7: u(0x27E7), 0x301A: u(0x27E6), 0x301B: u(0x27E7)})
+
+    # raised signs
+    cap = font["OS/2"].sCapHeight
+    H = round(cap * 0.48)
+    T, B = cap + 12, cap + 12 - H
+    w = max(min(th * 0.64, H * 0.2), 8)
+    r = max(w * 0.62, 7)
+    sb = max(34, w * 0.6)                                        # side bearing
+    W = round(H * 0.62)
+    mid = (T + B) / 2
+
+    def put(cp, outer, holes=()):
+        lo = min(x for p in outer for x, y in p)
+        hi = max(x for p in outer for x, y in p)
+        sh = lambda p: [(x - lo + sb, y) for x, y in p]
+        _poly_glyph(font, u(cp), [sh(p) for p in outer], [sh(p) for p in holes], hi - lo + 2 * sb)
+        cmap_new[cp] = u(cp)
+
+    flip = lambda polys: [[(-x, y) for x, y in p] for p in polys]
+    corner = [(0, B), (0, T), (W, T), (W, T - w), (w, T - w), (w, B)]
+    put(0x2E00, [corner])
+    dx = w + 0.75 * w + r
+    cw = max(W, dx + r)
+    put(0x2E01, [[(0, B), (0, T), (cw, T), (cw, T - w), (w, T - w), (w, B)], _dot(dx, B + (T - w - B) * 0.45, r)])
+    # the rounded bracket: a stem and an arm rising to the right
+    ex = W * 0.92
+    L = math.hypot(ex - w / 2, 0.42 * H)
+    top = T - (w / 2) * (ex - w / 2) / L
+    bend = [_stroke([(w / 2, B), (w / 2, top - 0.42 * H), (ex, top)], w)]
+    put(0x2E02, bend)
+    put(0x2E03, flip(bend))
+    bd = bend + [_dot(w + 0.75 * w + r, B + r + H * 0.08, r)]
+    put(0x2E04, bd)
+    put(0x2E05, flip(bd))
+    # the raised T
+    Wt = H * 0.8
+    tee = [(0, T), (Wt, T), (Wt, T - w), (Wt / 2 + w / 2, T - w), (Wt / 2 + w / 2, B), (Wt / 2 - w / 2, B),
+           (Wt / 2 - w / 2, T - w), (0, T - w)]
+    put(0x2E06, [tee])
+    put(0x2E07, [tee, _dot(Wt / 2 + w / 2 + 0.75 * w + r, B + (T - w - B) * 0.45, r)])
+    # the raised S and its mirror
+    R = (H - w) / 4
+    cu, cl = T - w / 2 - R, T - w / 2 - 3 * R
+    arc = lambda cy, a0, a1, n=14: [(R * math.cos(math.radians(a0 + (a1 - a0) * i / n)),
+                                     cy + R * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+    ess = [_stroke(arc(cu, 25, 270) + arc(cl, 90, -155)[1:], w)]
+    put(0x2E09, ess)
+    put(0x2E0A, flip(ess))
+    ddx = R + w / 2 + 0.5 * w + r
+    put(0x2E08, ess + [_dot(ddx, cu - R * 0.75, r), _dot(-ddx, cl + R * 0.75, r)])
+    # the raised square
+    q = H * 0.86
+    put(0x2E0B, [[(0, T - q), (0, T), (q, T), (q, T - q)]], [[(w, T - q + w), (w, T - w), (q - w, T - w), (q - w, T - q + w)]])
+    # the raised strokes
+    k = (w / 2) * 0.55
+    bar = [_stroke([(0, T - k), (H * 0.55, B + k)], w)]
+    put(0x2E0C, bar)
+    put(0x2E0D, flip(bar))
+
+
 def add_glyphs(font):
     cmap_new = {}
     empty = TTGlyphPen(None).glyph()
@@ -220,7 +355,7 @@ def add_glyphs(font):
     copy_glyph(font, u(0x5B0), u(0x5B0) + ".orphan")
     copy_glyph(font, HOLAM, HOLAM + ".float")
     yerah_ben_yomo(font)
-    yerah_ben_yomo(font)
+    apparatus(font, cmap_new)
     # Unicode 18 (per the Taamey D documentation): sheva na and dagesh hazaq, drawn heavier
     if 0x5C8 not in font.getBestCmap():
         scaled_about_centre(font, u(0x5B0), u(0x5C8), 1.3); cmap_new[0x5C8] = u(0x5C8)
@@ -1047,8 +1182,9 @@ def build(src, dst, fea_out=None):
     cd = font["GDEF"].table.GlyphClassDef.classDefs
     for g in newmarks:
         cd[g] = 3
-    if "uni25E6" in font.getGlyphOrder():
-        cd.setdefault("uni25E6", 1)
+    for g in font.getGlyphOrder():
+        if g == "uni25E6" or re.fullmatch(r"uni(2E0[0-9A-D]|27E[67])", g):
+            cd.setdefault(g, 1)
     buf = io.BytesIO()
     font.save(buf)
     buf.seek(0)

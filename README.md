@@ -1,12 +1,13 @@
 # FiraGO Biblical Hebrew
 
-*Version "Biblical Hebrew 0.2" (2026-12-06) on FiraGO 1.001, upstream commit `5bbcb9d` of github.com/bBoxType/FiraGO.*
+*Version "Biblical Hebrew 0.3" (2026-12-06) on FiraGO 1.001, upstream commit `5bbcb9d` of github.com/bBoxType/FiraGO.*
 
 A fork of FiraGO (bBox Type; SIL Open Font License 1.1, `OFL.txt`) whose Hebrew
 can set the Masoretic Text: every point and accent in any biblical combination,
 placed without collision. The outlines are FiraGO's; what is new is the layout
-of the script `hebr`, a handful of derived glyphs, and nothing else. Latin,
-Greek, Arabic and the rest are untouched.
+of the script `hebr`, a handful of derived glyphs, and the critical signs of
+the Greek New Testament (§3, 13). Latin, Greek, Arabic and the rest are
+otherwise untouched: the fonts are the whole of FiraGO, not a Hebrew subset.
 
 Guides: the *SBL Hebrew Font User Manual* 1.5x and the documentation of
 *Taamey D Web* (bdenckla, MAM-basics). Test corpora: the UXLC
@@ -78,6 +79,13 @@ hides the points from positioning; the fork removes that.
     larger dagesh). Their code points were not checked against the Unicode
     Standard itself.
 
+13. **Critical signs** (0.3): U+2E00–2E0D, the signs of the Nestle-Aland and
+    SBL Greek New Testaments (⸀ ⸁ ⸂ ⸃ ⸄ ⸅ ⸆ ⸇ ⸈ ⸉ ⸊ ⸋ ⸌ ⸍), and the double
+    square brackets U+27E6, 27E7 (the same glyphs serve U+301A, 301B). FiraGO
+    has none. They are drawn by the build from the font's own square bracket
+    and cap height, so every weight and the Italics have them; the shapes
+    follow the SBLGNT's print and Helvetica's set (`proofs/apparatus_signs.png`).
+
 Encoding expected: the order of SBL Hebrew's manual (letter, shin/sin dot,
 dagesh, rafe, vowels, meteg, accents). HarfBuzz reorders marks by a modified
 combining class in any case, so most other orders give the same result; CGJ is
@@ -114,11 +122,16 @@ what holds an order that matters.
    "top meteg" for the dehi stress helper.
 2. Dual cantillation of the Decalogue is set as encoded (both accents on the
    letter); no special arrangement.
-3. One new drawing, the yerah ben yomo; the medial-meteg hatafs, the
+3. New drawings: the yerah ben yomo and the critical signs; the medial-meteg hatafs, the
    stress-helper forms and the other new marks are composed or scaled from
    FiraGO's outlines.
 4. Kerning between pointed words is FiraGO's; a mark group wider than its
    letter widens the letter rather than overhanging the neighbour.
+
+5. The other characters of the Biscop.org library that FiraGO lacks
+   (`reports/biscop_library_missing_chars.tsv`, 134 in all): transliteration
+   letters and half rings, prime and double prime, Fraktur sigla, Coptic,
+   Syriac, a few symbols.
 
 ## 6. Licence
 

@@ -29,3 +29,11 @@ ChangeLog
     sheva; furtive patah; floating holam; masora circle between letters.
   - Family renamed "FiraGO Biblical Hebrew"; tables hdmx, LTSH, VDMX, DSIG dropped.
   - Fifteen Roman weights.
+
+2026-12-06  0.3
+  - Critical signs of the Greek New Testament added: U+2E00-2E0D and the double
+    square brackets U+27E6, 27E7 (also mapped at U+301A, 301B), drawn by
+    build.py (apparatus) from the square bracket's strokes and the cap height;
+    all thirty fonts.
+  - reports/biscop_library_missing_chars.tsv: the characters of the Biscop.org
+    library that the fonts still lack.
