@@ -1,6 +1,6 @@
 # FiraGO Biblical Hebrew
 
-*Version "Biblical Hebrew 0.1" (2026-12-05) on FiraGO 1.001, upstream commit `5bbcb9d` of github.com/bBoxType/FiraGO.*
+*Version "Biblical Hebrew 0.2" (2026-12-06) on FiraGO 1.001, upstream commit `5bbcb9d` of github.com/bBoxType/FiraGO.*
 
 A fork of FiraGO (bBox Type; SIL Open Font License 1.1, `OFL.txt`) whose Hebrew
 can set the Masoretic Text: every point and accent in any biblical combination,
@@ -18,15 +18,16 @@ github.com/bdenckla/MAM-basics).
 | | |
 |---|---|
 | `build.py` | the build: one upstream FiraGO TTF in, one fork TTF out. Everything is computed from the font's own outlines and anchors, so one script serves all weights. `--fea` writes the generated feature file. |
-| `build_all.sh` | all fifteen Roman weights, TTF and WOFF2, with the collision check |
+| `build_all.sh` | all thirty fonts (fifteen weights, Roman and Italic), TTF and WOFF2, with the collision check |
 | `collide.py` | shapes every word with HarfBuzz, rasterises each glyph and reports marks that touch (hard) or come within 10 units (near) of another mark or a letter |
+| `engines.py` | shapes every word with HarfBuzz's own shaper and with CoreText (on a Mac) and reports where glyphs or positions differ |
 | `corpus_uxlc.py`, `corpus_mam.py` | word and verse lists from the two corpora |
 | `proof_cases.txt`, `proofs/` | the hard cases, rendered in the fork and in upstream FiraGO |
 | `fonts/`, `fonts/woff2/` | the built family, `FiraGOBiblicalHebrew-{Weight}.ttf` |
-| `reports/` | `collide_*.tsv` for each weight; `collide_firago_upstream.tsv` for FiraGO itself |
+| `reports/` | `collide_*.tsv` and `engines_*.tsv` for each font; `collide_firago_upstream.tsv` for FiraGO itself |
 
 Rebuild: clone github.com/bBoxType/FiraGO, then
-`sh build_all.sh …/Fonts/FiraGO_TTF_1001/Roman fonts words.tsv`
+`sh build_all.sh …/Fonts/FiraGO_TTF_1001 words.tsv`
 (Python 3.12 with fonttools, brotli, uharfbuzz, freetype-py, numpy).
 
 ## 2. What FiraGO lacked
@@ -45,9 +46,11 @@ hides the points from positioning; the fork removes that.
    centred on the letter's own anchor; a letter too narrow for its group is
    widened; beside a descender (final kaf, nun, pe, tsadi, qof) the group keeps
    to its side. Prepositive yetiv and dehi stand before the letter.
-2. **Marks above** likewise; holam keeps its place at the left (over the vav
-   as holam male; `U+05BA` is holam haser on vav), and accents keep clear of
-   it, of the shin and sin dots and of lamed's ascender. Prepositive telisha
+2. **Marks above** likewise; holam keeps its place at the letter's left
+   shoulder, and accents keep clear of it, of the shin and sin dots and of
+   lamed's ascender. On a vav, holam (`U+05B9`, holam male) stands over the
+   vav; holam haser (`U+05BA`, vav haluma: `מִצְוֺת`, `עָוֺן`) stands at its
+   left corner. Prepositive telisha
    gedola and postpositive pashta, zarqa/tsinnor, segolta, telisha qetana stand
    at the letter's edge; a repeated one inside the word (the stress helper,
    `הַמֶּ֙לֶךְ֙`, `לְ֠בַ֠ד`) is centred on its letter.
@@ -66,8 +69,10 @@ hides the points from positioning; the fork removes that.
 10. **Nun hafukha** U+05C6, paseq, sof pasuq, and for transcription the
     combining dot, ring, diaeresis and stroke (U+0307, U+030A, U+0308, U+0336)
     and U+25E6 on Hebrew letters.
-11. **Qamats qatan** U+05C7, **atnah hafukh** U+05A2 against yerah ben yomo
-    U+05AA: FiraGO's own distinct glyphs, positioned like their kin.
+11. **Qamats qatan** U+05C7: FiraGO's own glyph. **Atnah hafukh** U+05A2 and
+    **yerah ben yomo** U+05AA are one shape in FiraGO (an etnahta upside down);
+    the fork keeps that for atnah hafukh and redraws yerah ben yomo as a U, in
+    the same weight.
 12. **U+05C8 (sheva na) and U+05C9 (dagesh hazaq)**, which the Taamey D
     documentation gives for Unicode 18: provisional glyphs (a larger sheva, a
     larger dagesh). Their code points were not checked against the Unicode
@@ -81,19 +86,25 @@ what holds an order that matters.
 ## 4. Checked, and not
 
 1. `collide.py` on every distinct word of the UXLC and MAM (148,918) in all
-   fifteen weights: no pair touching and none within 10 units in Hair to
-   Medium. SemiBold, Bold, ExtraBold: 27, 7, 36 pairs within 10 units, none
-   touching. Heavy: 65 near and one touching (the orphan sheva of
-   `יְרוּשָׁלָ֑͏ְמָה` against the atnah, once, in MAM's Kings). Regular also on the UXLC's
-   23,213 whole verses (marks against the neighbouring word): none.
-2. The checker does not test dagesh, shin and sin dots against their own
+   thirty fonts: no pair touching and none within 10 units. Regular also on
+   the UXLC's 23,213 whole verses (marks against the neighbouring word): none.
+2. `engines.py` on the same words in all thirty fonts: CoreText (the engine of
+   Safari, of every browser on iOS, and of macOS applications), reached through
+   `hb-shape --shaper=coretext` on macOS 27, gives the same glyphs in the same
+   places as HarfBuzz for all but three words: two in MAM that have a ZWJ
+   between an accent and a vowel, and Ps 27:13's `לׅׄוּלֵׅׄ֗אׅׄ`, where the positions
+   were compared by hand and agree. To get there the layout widens a letter
+   before its marks are attached and shifts a group's first mark before the
+   others are chained to it, because CoreText does not carry a later movement
+   of a letter or a mark to what is attached to it, and HarfBuzz does.
+3. Not tested: Safari itself (it normalises text before CoreText sees it),
+   DirectWrite/Uniscribe (Windows, Word), and Word on the Mac.
+4. The checker does not test dagesh, shin and sin dots against their own
    letter, and it cannot judge whether a placement is the right one, only that
    nothing touches. The proofs were read by eye at one size, Regular chiefly.
-3. Shaped only with HarfBuzz 15 (Chrome, Firefox, Android, LibreOffice, XeTeX/LuaTeX use it).
-   CoreText (Safari, macOS apps) and DirectWrite/Uniscribe (Word) were not
-   tested; they order marks differently and may need the SBL order strictly.
-4. The Italic weights of FiraGO also carry Hebrew; they are not built.
-5. Vertical extent: three stacked things (rafe + accent, accent + upper
+5. The Italics: FiraGO's Hebrew italic is a sloped Hebrew. The same build
+   serves it; it was checked by the two programs and one proof sheet only.
+6. Vertical extent: three stacked things (rafe + accent, accent + upper
    punctum) rise above FiraGO's line height; set the line spacing at 1.6 or more
    for pointed text.
 
@@ -103,8 +114,9 @@ what holds an order that matters.
    "top meteg" for the dehi stress helper.
 2. Dual cantillation of the Decalogue is set as encoded (both accents on the
    letter); no special arrangement.
-3. No new drawing: the medial-meteg hatafs, the stress-helper forms and the
-   new marks are composed or scaled from FiraGO's outlines.
+3. One new drawing, the yerah ben yomo; the medial-meteg hatafs, the
+   stress-helper forms and the other new marks are composed or scaled from
+   FiraGO's outlines.
 4. Kerning between pointed words is FiraGO's; a mark group wider than its
    letter widens the letter rather than overhanging the neighbour.
 

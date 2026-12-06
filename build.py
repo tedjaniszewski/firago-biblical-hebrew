@@ -20,7 +20,7 @@ every non-Hebrew feature, and gives the script `hebr` a new layout:
 Everything is computed from the font's own outlines and anchors, so the same
 script serves every weight. See README.md for the encoding it expects.
 """
-import sys, io, argparse
+import sys, io, argparse, math, re
 from collections import defaultdict
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import otTables as ot
@@ -28,13 +28,15 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.reverseContourPen import ReverseContourPen
+from fontTools.pens.cu2quPen import Cu2QuPen
+from fontTools.pens.basePen import decomposeQuadraticSegment
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.misc.transform import Transform
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 
 FAMILY_OLD = "FiraGO"
 FAMILY_NEW = "FiraGO Biblical Hebrew"
-VERSION_NOTE = "Biblical Hebrew 0.1"
+VERSION_NOTE = "Biblical Hebrew 0.2"
 
 G = 30          # gap between neighbouring marks
 TOL = 12        # shifts and widenings smaller than this are not made
@@ -94,6 +96,36 @@ def replay(c, pen):
         getattr(pen, op)(*args)
 
 
+def reach_below(font, name, thr):
+    """The x-range of the glyph's ink at or below y = thr (curves sampled), or None."""
+    xs = []
+    def seg(p, q):
+        for i in range(11):
+            t = i / 10
+            x, y = p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t
+            if y <= thr:
+                xs.append(x)
+    for c in contours(font, name):
+        cur = start = None
+        for op, args in c:
+            if op == "moveTo":
+                cur = start = args[0]
+            elif op == "lineTo":
+                seg(cur, args[0]); cur = args[0]
+            elif op == "qCurveTo":
+                for c1, p2 in decomposeQuadraticSegment(args):
+                    prev = cur
+                    for i in range(1, 11):
+                        t = i / 10
+                        pt = ((1 - t) ** 2 * cur[0] + 2 * t * (1 - t) * c1[0] + t * t * p2[0],
+                              (1 - t) ** 2 * cur[1] + 2 * t * (1 - t) * c1[1] + t * t * p2[1])
+                        seg(prev, pt); prev = pt
+                    cur = p2
+            elif op == "closePath" and cur is not None and start is not None:
+                seg(cur, start)
+    return (min(xs), max(xs)) if xs else None
+
+
 def add_glyph(font, name, glyph, adv):
     order = font.getGlyphOrder()
     if name not in order:
@@ -143,6 +175,35 @@ def medial_meteg(font, hataf, name):
     add_glyph(font, name, pen.glyph(), 0)
 
 
+def yerah_ben_yomo(font):
+    """FiraGO draws U+05AA like U+05A2 (atnah hafukh, an etnahta upside down: a cup on a stem).
+    Yerah ben yomo is redrawn as a U, the new moon: two arms and a round bowl, in the stem's weight."""
+    src, name = u(0x5A2), u(0x5AA)
+    x0, y0, x1, y1 = bounds(font, src)
+    pts = [p for c in contours(font, src) for op, args in c for p in args]
+    foot = [p[0] for p in pts if p[1] == y0]
+    t = max(foot) - min(foot)                     # the stem's thickness
+    k = 0.5523
+    cx, ro = (x0 + x1) / 2, (x1 - x0) / 2
+    ri, cy = ro - t, y0 + ro
+    pen = TTGlyphPen(None)
+    slant = math.tan(math.radians(-font["post"].italicAngle))       # the Italics lean
+    shear = Transform(1, 0, slant, 1, -slant * (y0 + y1) / 2, 0)
+    qp = Cu2QuPen(ReverseContourPen(TransformPen(pen, shear)), 0.5)
+    qp.moveTo((x0, y1))
+    qp.lineTo((x0, cy))
+    qp.curveTo((x0, cy - k * ro), (cx - k * ro, y0), (cx, y0))
+    qp.curveTo((cx + k * ro, y0), (x1, cy - k * ro), (x1, cy))
+    qp.lineTo((x1, y1))
+    qp.lineTo((x1 - t, y1))
+    qp.lineTo((x1 - t, cy))
+    qp.curveTo((x1 - t, cy - k * ri), (cx + k * ri, y0 + t), (cx, y0 + t))
+    qp.curveTo((cx - k * ri, y0 + t), (x0 + t, cy - k * ri), (x0 + t, cy))
+    qp.lineTo((x0 + t, y1))
+    qp.closePath()
+    add_glyph(font, name, pen.glyph(), font["hmtx"][name][0])
+
+
 def add_glyphs(font):
     cmap_new = {}
     empty = TTGlyphPen(None).glyph()
@@ -158,6 +219,8 @@ def add_glyphs(font):
     copy_glyph(font, u(0x5B4), u(0x5B4) + ".orphan")
     copy_glyph(font, u(0x5B0), u(0x5B0) + ".orphan")
     copy_glyph(font, HOLAM, HOLAM + ".float")
+    yerah_ben_yomo(font)
+    yerah_ben_yomo(font)
     # Unicode 18 (per the Taamey D documentation): sheva na and dagesh hazaq, drawn heavier
     if 0x5C8 not in font.getBestCmap():
         scaled_about_centre(font, u(0x5B0), u(0x5C8), 1.3); cmap_new[0x5C8] = u(0x5C8)
@@ -205,6 +268,7 @@ class Metrics:
                         (0x5D0 <= int(g[3:7], 16) <= 0x5EA or 0xFB1D <= int(g[3:7], 16) <= 0xFB4F)]
         self.base = {}
         self.yabove = self.marks[u(0x597)][2]          # 527 in every weight
+        vtop = max(bounds(font, v)[3] for v in VOWELS)
         for g in self.letters:
             a = bases[g]
             adv = font["hmtx"][g][0]
@@ -216,20 +280,24 @@ class Metrics:
             low = [p[0] for p in pts if p[1] < -60]           # a descender
             high = [p[0] for p in pts if p[1] > y1 - 40] if g in LAMEDS else []   # lamed's ascender
             d["lo"] = d["hi"] = d["alo"] = None
+            rb = reach_below(font, g, vtop + 12)
+            d["tail"] = rb[0] if rb else None           # how far left the ink at the marks' height reaches
             if low:
-                a_, b_ = min(low), max(low)
+                a_, b_ = reach_below(font, g, vtop) or (min(low), max(low))   # where marks below would meet it
                 if d["below"] == (0, 0):      # final nun, pe, tsadi: FiraGO gives no place; left of the stem
                     d["below"] = (min((x0 + a_) / 2, a_ - G / 2 - 33), 0)
                 if d["below"][0] > b_:
-                    d["lo"] = b_ + G / 2
+                    d["lo"] = b_ + G * 0.8
                 elif d["below"][0] < a_:
-                    d["hi"] = a_ - G / 2
+                    d["hi"] = a_ - G * 0.8
                 if d["hi"] is not None and d["below"][1] > 0:      # final kaf: dagesh above the vowel
                     stem = b_ - a_
                     dh = self.marks[DAGESH]
                     d["dag"] = (d["dag"][0], y1 - stem - 22 - 33 + (dh[2] - 279))
+                    top = bounds(font, u(0x5B8))[3]            # the vowel inside keeps clear of the roof
+                    d["below"] = (d["below"][0], min(d["below"][1], y1 - stem - 26 - top))
             if high:
-                d["alo"] = max(high) + G / 2
+                d["alo"] = max(high) + G * 0.8
             if d["dag"] == (0, 0):
                 d["dag"] = ((x0 + x1) // 2, (y0 + y1) // 2 if y0 >= 0 else 282)
             if d["above"] == 0:
@@ -248,7 +316,7 @@ class Metrics:
                 b = bounds(font, g) or (0, 0, adv, 0)
                 self.base[g] = dict(adv=adv, x0=b[0], x1=b[2], y0=b[1], y1=b[3], below=(adv // 2, 0), pre=b[2] - 20,
                                     dag=(adv // 2, 282), above=adv // 2, left=b[0] + 10, right=b[2] - 20, sin=b[0] + 60,
-                                    lo=None, hi=None, alo=None)
+                                    lo=None, hi=None, alo=None, tail=None)
         self.extra = [g for g in self.base if g not in self.letters]
         self.bb = {}
 
@@ -270,6 +338,12 @@ class Metrics:
 
 def qz(v):
     return int(round(v / Q)) * Q
+
+
+def qup(v):
+    """Quantised away from zero: a shift that must clear something never falls short."""
+    n = -(-abs(v) // Q) * Q
+    return int(n if v >= 0 else -n)
 
 
 def width_classes(M, glyphs, edges):
@@ -360,7 +434,7 @@ def make_fea(font, M):
     for g in achain + [UPDOT, RAFE]:
         mk(g, M.cx(g), ya, "mABOVE")
     mk(HOLAM, M.cx(HOLAM), ya, "mHOLAM")
-    mk(HHASER, M.cx(HHASER), ya, "mLEFT")
+    mk(HHASER, M.cx(HHASER), ya, "mHHAS")
     for g in POST:
         mk(g, M.cx(g), ya, "mPOST")              # half over the letter's left edge, half beyond it
     mk(SHIN, M.cx(SHIN), ya, "mRIGHT")
@@ -382,6 +456,13 @@ def make_fea(font, M):
         mk(g, M.mb(g)[2] + G / 2, ya, "mACH")
     mk(UPDOT, M.cx(UPDOT), M.mb(UPDOT)[1], "mUP")
 
+    def holx(b, hol):
+        """Holam male stands over the vav; holam haser on a vav (vav haluma) at its left corner."""
+        d = M.base[b]
+        if b in VAVS:
+            return d["above"] if hol == HOLAM else d["x0"] + 10
+        return d["left"]
+
     alef = M.base[ALEFS[0]]
     shins = [b for b in anybase if b[:7] in ("uni05E9", "uniFB2A", "uniFB2B", "uniFB2C", "uniFB2D", "uniFB49")]
     hard = [b for b in anybase if M.base[b]["lo"] is not None or M.base[b]["hi"] is not None]
@@ -389,12 +470,12 @@ def make_fea(font, M):
     tall = [b for b in anybase if M.base[b]["alo"] is not None]
     tgx, postx = {}, {}
     emit("\nfeature mark {")
-    emit(" lookup MarkBase {")
+    emit(" lookup MarkBase {\n  lookupflag 0;")
     for b in anybase:
         d = M.base[b]
         hol = d["left"]
         if b in VAVS:                                   # holam male stands over the vav
-            hol = (d["above"] + d["left"]) / 2 + 12
+            hol = d["above"]
         tgx[b] = d["x1"] - 0.2 * M.w(TG)
         postx[b] = d["left"] + 8
         if d["alo"] is not None:                        # left of the ascender
@@ -408,7 +489,7 @@ def make_fea(font, M):
                  "<anchor %d %d> mark @mDAG" % (r(d["dag"][0]), r(d["dag"][1])),
                  "<anchor %d %d> mark @mABOVE" % (r(d["above"]), ya),
                  "<anchor %d %d> mark @mHOLAM" % (r(hol), ya),
-                 "<anchor %d %d> mark @mLEFT" % (r(d["left"]), ya),
+                 "<anchor %d %d> mark @mHHAS" % (r(holx(b, HHASER)), ya),
                  "<anchor %d %d> mark @mPOST" % (r(postx[b]), ya),
                  "<anchor %d %d> mark @mRIGHT" % (r(d["right"]), ya),
                  "<anchor %d %d> mark @mMUQ" % (r(muq), ya),
@@ -423,18 +504,20 @@ def make_fea(font, M):
     emit(" } MarkBase;\n} mark;\n")
 
     emit("feature mkmk {")
-    emit(" lookup BelowChain {\n  lookupflag UseMarkFilteringSet @BELOWSET;")
+    chain = []          # the chains are attached after every shift of a group's first mark: an engine
+    cemit = chain.append  # (CoreText) that does not carry a parent's later shift to its followers agrees
+    cemit(" lookup BelowChain {\n  lookupflag UseMarkFilteringSet @BELOWSET;")
     for g in bchain:
         b = M.mb(g)
-        emit("  pos mark %s <anchor %d 0> mark @mBCH <anchor %d %d> mark @mLOW;" %
+        cemit("  pos mark %s <anchor %d 0> mark @mBCH <anchor %d %d> mark @mLOW;" %
              (g, r(b[0] - G / 2), r((b[0] + b[2]) / 2), r(b[1] - 25)))
-    emit(" } BelowChain;")
-    emit(" lookup AboveChain {\n  lookupflag UseMarkFilteringSet @ABOVERAFE;")
+    cemit(" } BelowChain;")
+    cemit(" lookup AboveChain {\n  lookupflag UseMarkFilteringSet @ABOVERAFE;")
     for g in achain + [MUQDAM, RAFE]:
         b = M.mb(g)
-        emit("  pos mark %s <anchor %d %d> mark @mACH <anchor %d %d> mark @mUP;" %
+        cemit("  pos mark %s <anchor %d %d> mark @mACH <anchor %d %d> mark @mUP;" %
              (g, r(b[0] - G / 2), ya, r((b[0] + b[2]) / 2), r(b[3] + 25)))
-    emit(" } AboveChain;")
+    cemit(" } AboveChain;")
 
     # single adjustments, made on demand
     singles = {}
@@ -515,6 +598,7 @@ def make_fea(font, M):
                     W = sum(s) + (k - 1) * G
                     lft, rgt = c - W / 2, c + W / 2
                     sh = pp = 0
+                    up = False
                     hi = d["hi"]
                     if pre:
                         ph = d["pre"] - pre_reach - G
@@ -526,10 +610,12 @@ def make_fea(font, M):
                         if pre:                       # nowhere to go: the prepositive accent moves out
                             pp = need
                         sh += need
+                        up = True
                     el = max(0, G / 2 - (lft + sh)) if d["lo"] is None else 0
                     er = max(0, (rgt + sh) - (adv - G / 2)) if (d["hi"] is None and not pre) else pp
                     q = lambda v: (qz(v) if abs(v) >= TOL else 0)
-                    key = (pre, k, s, q(sh), q(el), q(er), q(pp))
+                    qsh = 0 if abs(sh) < TOL else (-(-sh // Q) * Q if up else (sh // Q) * Q)   # toward the free side
+                    key = (pre, k, s, int(qsh), q(el), q(er), (qup(pp) if pp >= TOL else 0))
                     if any(key[3:]):
                         hrules[key].append(b)
     for (pre, k, s, sh, el, er, pp), bs in sorted(hrules.items(), key=lambda kv: (-kv[0][0], -kv[0][1], kv[0][2:])):
@@ -560,16 +646,30 @@ def make_fea(font, M):
                 nb += 1
     bemit(" } BelowRoom;")
 
+    # ---- Yerushalaim: the orphan vowel keeps clear of the vowel and accent under the lamed
+    ow = max(M.w(g) for g in orph)
+    bemit(" lookup OrphanRoom {\n  lookupflag UseMarkFilteringSet %s;" % cl(belowset + orph))
+    for k in (3, 2, 1):
+        for s in seqs(k, widths):
+            W = sum(s) + (k - 1) * G
+            grp = defaultdict(list)
+            for b in LAMEDS:
+                if b in M.base:
+                    d = M.base[b]
+                    need = (0.03 * d["adv"] + ow / 2 + G) - (d["below"][0] - W / 2)
+                    if need >= TOL:
+                        grp[qup(need)].append(b)
+            for need, bs in sorted(grp.items()):
+                bemit("  pos %s' lookup %s %s %s' lookup %s;" % (cl(bs), wide(need, 0), " ".join(cl(wq[w]) + "'" for w in s),
+                                                             cl(orph), shx(-need)))
+    bemit(" } OrphanRoom;")
+
     # ---- accents above: holam, the postpositive accents, telisha gedola
     aq = width_classes(M, achain, (1.2, 2.2, 3.3, 4.2))
     awidths = sorted(aq)
-    hr, ga = M.w(HOLAM) / 2, G * 0.7
+    hr, ga = M.w(HOLAM) / 2, G * 0.8
     tg_half = M.w(TG) / 2
     na = 0
-
-    def holx(b, hol):
-        d = M.base[b]
-        return (d["above"] + d["left"]) / 2 + 12 if (hol == HOLAM and b in VAVS) else d["left"]
 
     def aseq(s, first_lookup):
         return " ".join(cl(aq[w]) + "'" + (" lookup %s" % first_lookup if (i == 0 and first_lookup) else "")
@@ -580,7 +680,7 @@ def make_fea(font, M):
         dfc = max(0, W / 2 - lam)
         sh = min(dfc, max(0, rm - W / 2))
         rem = dfc - sh
-        return (qz(sh) if sh >= TOL else 0), (qz(rem) if rem >= TOL else 0)
+        return (qup(sh) if sh >= TOL else 0), (qup(rem) if rem >= TOL else 0)
 
     bemit(" lookup AboveRoom {\n  lookupflag UseMarkFilteringSet @ABOVEALL;")
     for b in tall:
@@ -590,8 +690,13 @@ def make_fea(font, M):
                 W = sum(s) + (k - 1) * G
                 sh = d["alo"] - (d["above"] - W / 2)
                 if sh >= TOL:
-                    bemit("  pos %s' %s;" % (b, aseq(s, shx(qz(sh)))))
-                    bemit("  pos %s' %s' %s;" % (b, cl([HOLAM, HHASER]), aseq(s, shx(qz(sh)))))
+                    bemit("  pos %s' %s;" % (b, aseq(s, shx(qup(sh)))))
+                    bemit("  pos %s' %s' %s;" % (b, cl([HOLAM, HHASER]), aseq(s, shx(qup(sh)))))
+                if k == 1:               # after geresh muqdam the accent is chained to its left and moves with it
+                    left = d["right"] - M.w(MUQDAM) / 2 - G - W
+                    if d["alo"] - left >= TOL:
+                        m = shx(qup(d["alo"] - left))
+                        bemit("  pos %s' %s' lookup %s %s';" % (b, MUQDAM, m, cl(aq[s[0]])))
                     na += 2
     for hol in (HOLAM, HHASER):        # holam at the letter's left shoulder: accents give way to the right
         grp = defaultdict(list)
@@ -646,6 +751,7 @@ def make_fea(font, M):
         bemit("  pos %s' %s' %s' lookup %s;" % (cl(bs), hol, cl(pq[pw]), shx(-dfc)))
         na += 1
     bemit(" } AboveRoom;")
+    body.extend(chain)
 
     # ---- rafe: the accents go above it
     rb = M.mb(RAFE)
@@ -674,19 +780,164 @@ def make_fea(font, M):
             if need >= TOL:
                 bemit("  pos %s %s' lookup %s;" % (SIN, cl(pgs), shx(-qz(need))))
         bemit(" } SinPost;")
-    if tall and shins:
-        bemit(" lookup HolamShin {\n  lookupflag UseMarkFilteringSet %s;" % cl([HOLAM, SHIN]))
-        bemit("  pos %s' lookup %s %s %s %s;\n } HolamShin;" % (cl(tall), wide(30, 0), HOLAM, cl(shins), SHIN))
+    if shins:
+        # holam and the sin dot on one letter: the holam stands clear of the dot, to its left
+        dsh = M.base[u(0x5E9)]
+        need = ga - ((dsh["sin"] - M.w(SIN) / 2) - (dsh["left"] + hr))
+        if need > 0:
+            n = qup(need)
+            bemit(" lookup SinHolam {\n  lookupflag UseMarkFilteringSet %s;" % cl([SIN, HOLAM]))
+            bemit("  pos %s' lookup %s %s' %s' lookup %s;\n } SinHolam;" % (cl(shins), wide(n, 0), SIN, HOLAM, shx(-n)))
+        # holam at a letter's left shoulder and what stands at the right shoulder of the next letter:
+        # the shin dot, or the accent beside lamed's ascender
+        rules, srules = [], []
+        for hol in (HOLAM, HHASER):
+            grp = defaultdict(list)
+            for b in anybase:
+                edge = holx(b, hol) - hr
+                for nx in shins:
+                    dn = M.base[nx]
+                    need = ga - (edge - (-dn["adv"] + dn["right"] + M.w(SHIN) / 2))
+                    if need >= TOL / 2:
+                        grp[(0, nx, qup(need))].append(b)
+                for nx in tall:
+                    dn = M.base[nx]
+                    for aw in awidths:
+                        need = ga - (edge - (-dn["adv"] + max(dn["alo"], dn["above"] - aw / 2) + aw))
+                        if need >= TOL / 2:
+                            grp[(aw, nx, qup(need))].append(b)
+            for (aw, nx, n), bs in sorted(grp.items()):
+                (rules if aw else srules).append("  pos %s' lookup %s %s %s %s;" %
+                                                 (cl(bs), wide(n, 0), hol, nx, cl(aq[aw]) if aw else SHIN))
+        if srules:
+            bemit(" lookup HolamShin {\n  lookupflag UseMarkFilteringSet %s;" % cl([HOLAM, HHASER, SHIN]))
+            for ln in srules:
+                bemit(ln)
+            bemit(" } HolamShin;")
+        if rules:
+            bemit(" lookup HolamNext {\n  lookupflag UseMarkFilteringSet %s;" % cl(aboveset + [HOLAM, HHASER, TG, SHIN] + POST))
+            for ln in rules:
+                bemit(ln)
+            bemit(" } HolamNext;")
+    # a tail that runs under the next letter (ayin, most of all in the Italics): room for that letter's marks
+    rules = []
+    for A in letters:
+        t = M.base[A]["tail"]
+        if t is None or t > G:
+            continue
+        for k in (2, 1):
+            for sq in seqs(k, widths):
+                W = sum(sq) + (k - 1) * G
+                grp = defaultdict(list)
+                for nx in letters:
+                    dn = M.base[nx]
+                    if dn["below"][1] > 0 or dn["hi"] is not None:
+                        continue
+                    right = min(dn["below"][0] + W / 2, dn["adv"] - G / 2) - dn["adv"]
+                    need = G * 0.6 - (t - right)
+                    if need >= TOL / 2:
+                        grp[qup(need)].append(nx)
+                for n, ns in sorted(grp.items()):
+                    for own in ("", " @BELOWSET", " @BELOWSET @BELOWSET"):     # the letter's own marks
+                        rules.append("  pos %s' lookup %s%s %s %s;" % (A, wide(n, 0), own, cl(ns), " ".join(cl(wq[w]) for w in sq)))
+    if rules:
+        bemit(" lookup TailRoom {\n  lookupflag UseMarkFilteringSet @BELOWSET;")
+        for ln in rules:
+            bemit(ln)
+        bemit(" } TailRoom;")
 
     allmarks = sorted(set(belowset + aboveset + PRE_BELOW + POST + [TG, HOLAM, HHASER, RAFE, flo, btw] + orph))
-    at = L.index("feature mkmk {")          # the single adjustments stand outside any feature
+    # A rule may widen its letter and shift marks. The widening is done before the marks are attached
+    # (lookups "...Pre" at the head of `mark`), the shifts after: HarfBuzz carries a letter's later
+    # movement to its marks, CoreText does not, and in this order the two agree.
+    lines = "\n".join(body).split("\n")
+    pre, post, name = [], [], None
+    strip = lambda ln, pat: re.sub(r" lookup (?:%s)\w*" % pat, "", ln)
+    act = lambda ln: ln if " lookup " in ln or not ln.lstrip().startswith("pos ") else ln.replace("pos ", "ignore pos ", 1)
+    for ln in lines:
+        m = re.match(r" lookup (\w+) \{", ln)
+        if m:
+            name = m.group(1) if m.group(1) in ("BelowRoom", "OrphanRoom", "AboveRoom", "SinHolam", "HolamShin", "HolamNext", "TailRoom") else None
+        if name is None:
+            post.append(ln)
+            continue
+        if ln.startswith(" lookup ") or ln.startswith(" } "):
+            pre.append(ln.replace(name, name + "Pre"))
+            post.append(ln)
+        elif ln.lstrip().startswith("lookupflag"):
+            pre.append(ln); post.append(ln)
+        else:
+            pre.append(act(strip(ln, "SHX_")))
+            post.append(act(strip(ln, "WIDE_|ROOM_")))
+        if ln.startswith(" } "):
+            name = None
+    def trim(lns):
+        """Drop rules that can never act: a repeat of an earlier rule, and `ignore`s at a lookup's end."""
+        out, seen = [], set()
+        for ln in lns:
+            if ln.startswith(" lookup "):
+                seen = set()
+            if ln.startswith(" } "):
+                while out and out[-1].lstrip().startswith("ignore pos "):
+                    out.pop()
+            elif ln.lstrip().startswith(("pos ", "ignore pos ")):
+                key = ln.replace("ignore pos ", "pos ", 1)
+                key = re.sub(r" lookup \w+", "", key)
+                if key in seen:
+                    continue
+                seen.add(key)
+            out.append(ln)
+        return out
+    def no_empty(lns):
+        out, i = [], 0
+        while i < len(lns):
+            if lns[i].startswith(" lookup "):
+                j = next(k for k in range(i, len(lns)) if lns[k].startswith(" } "))
+                if any(l.lstrip().startswith(("pos ", "ignore pos ")) for l in lns[i:j]):
+                    out.extend(lns[i:j + 1])
+                i = j + 1
+            else:
+                out.append(lns[i]); i += 1
+        return out
+    rule_re = re.compile(r"^(\s*(?:ignore )?pos )(\[[^\]]*\]|uni\w+)'((?: lookup \w+)?)(.*)$")
+
+    def merge_runs(lns):
+        """Neighbouring rules with the same marks after the letter, and the same actions, become one rule
+        over the union of their letters (within such a run each letter stands in one rule only)."""
+        out, run, ctx = [], {}, None
+
+        def flush():
+            for (head, lk, rest), bases in run.items():
+                out.append("%s[%s]'%s%s" % (head, " ".join(bases), lk, rest))
+            run.clear()
+        for ln in lns:
+            m = rule_re.match(ln)
+            if not m:
+                flush(); ctx = None
+                out.append(ln)
+                continue
+            head, bases, lk, rest = m.groups()
+            c = re.sub(r" lookup \w+", "", rest)
+            if c != ctx:
+                flush(); ctx = c
+            got = run.setdefault((head, lk, rest), [])
+            got.extend(g for g in bases.strip("[]").split() if g not in got)
+        flush()
+        return out
+    pre, post = no_empty(trim(merge_runs(pre))), no_empty(trim(merge_runs(post)))
+    at = L.index("\nfeature mark {")       # the single adjustments stand outside any feature
     L[at:at] = ["@ANYMARK = %s;" % cl(allmarks)] + \
                ["lookup %s { %s } %s;" % (name, rule, name) for name, rule in singles.items() if rule]
-    L.extend(body)
+    at = L.index(" lookup MarkBase {\n  lookupflag 0;")
+    L[at:at] = pre
+    L.extend(post)
     emit("} mkmk;")
     stats = dict(below_rules=nb, above_rules=na, singles=len(singles))
     newmarks = lig + postm + [tgm, btw, furt, flo] + orph + sheva_na + dag_h + [CGJ]
-    return "\n".join(L) + "\n", newmarks, stats
+    fea = "\n".join(L) + "\n"
+    head, gpos = fea.split("} ccmp;", 1)       # the positioning lookups are many and large: extension lookups
+    gpos = re.sub(r"(?m)^( ?lookup \w+) \{", r"\1 useExtension {", gpos)
+    return head + "} ccmp;" + gpos, newmarks, stats
 
 
 # ---------------------------------------------------------------- merging the new lookups in
